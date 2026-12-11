@@ -3,22 +3,49 @@ import { runQuery } from "../clickhouse/run-query.ts";
 import { DIMENSIONS, METRICS, type Dimension, type Metric } from "./catalog.ts";
 import { buildWhere, type Filters } from "./filters.ts";
 
-export type TrendPoint = { year: number } & Record<string, number>;
+export type Grain = "day" | "week" | "month";
+
+export type TrendPoint = { period: string } & Record<string, number | string>;
 
 type TrendInput = {
   metric: Metric;
-  // splits the line into several series, e.g. one per genre
-  seriesBy?: Exclude<Dimension, "year" | "game">;
+  grain?: Grain;
+  seriesBy?: Dimension;
   seriesLimit?: number;
   filters?: Filters;
   signal?: AbortSignal;
 };
 
-type Row = { year: number; series: string; value: number };
+type TrendRow = { period: string; series: string; value: number };
 
-// Metric year by year, optionally one series per genre/tag/category
+const PERIOD_SQL: Record<Grain, string> = {
+  day: "day",
+  week: "toStartOfWeek(day, 1)",
+  month: "toStartOfMonth(day)",
+};
+
+const seriesSql = (seriesBy: Dimension | undefined) =>
+  seriesBy ? DIMENSIONS[seriesBy].sql : "'total'";
+
+const topSeriesFilter = (
+  seriesBy: Dimension,
+  metricSql: string,
+  where: string,
+) => `
+HAVING series != '' AND series IN (
+  SELECT ${DIMENSIONS[seriesBy].sql} AS s
+  FROM metrics_daily
+  ${DIMENSIONS[seriesBy].join}
+  ${where}
+  GROUP BY s
+  HAVING s != ''
+  ORDER BY ${metricSql} DESC
+  LIMIT {seriesLimit:UInt8}
+)`;
+
 export const trendOverTime = async ({
   metric,
+  grain = "day",
   seriesBy,
   seriesLimit = 4,
   filters,
@@ -26,27 +53,22 @@ export const trendOverTime = async ({
 }: TrendInput) => {
   const { where, params } = buildWhere(filters);
   const metricSql = METRICS[metric].sql;
+  const join = seriesBy ? DIMENSIONS[seriesBy].join : "";
+  const topSeries = seriesBy ? topSeriesFilter(seriesBy, metricSql, where) : "";
 
-  const sql = seriesBy
-    ? `
-SELECT release_year AS year, ${DIMENSIONS[seriesBy].sql} AS series, ${metricSql} AS value
-FROM games
+  const sql = `
+SELECT
+  toString(${PERIOD_SQL[grain]}) AS period,
+  ${seriesSql(seriesBy)} AS series,
+  ${metricSql} AS value
+FROM metrics_daily
+${join}
 ${where}
-GROUP BY year, series
-HAVING series IN (
-  -- only the most relevant series over the whole period
-  SELECT ${DIMENSIONS[seriesBy].sql} AS s FROM games ${where}
-  GROUP BY s ORDER BY ${metricSql} DESC LIMIT {seriesLimit:UInt8}
-)
-ORDER BY year`
-    : `
-SELECT release_year AS year, 'total' AS series, ${metricSql} AS value
-FROM games
-${where}
-GROUP BY year
-ORDER BY year`;
+GROUP BY period, series
+${topSeries}
+ORDER BY period`;
 
-  const result = await runQuery<Row>({
+  const result = await runQuery<TrendRow>({
     sql,
     params: {
       ...params,
@@ -58,17 +80,16 @@ ORDER BY year`;
   return {
     ...result,
     rows: pivot(result.rows),
-    series: [...new Set(result.rows.map((r) => r.series))],
+    series: [...new Set(result.rows.map((row) => row.series))],
   };
 };
 
-// [{year, series, value}] -> [{year: 2020, Action: 10, RPG: 4}] (the shape the chart expects)
-const pivot = (rows: Row[]) => {
-  const byYear = new Map<number, TrendPoint>();
-  for (const { year, series, value } of rows) {
-    const point = byYear.get(year) ?? ({ year } as TrendPoint);
+const pivot = (rows: TrendRow[]) => {
+  const byPeriod = new Map<string, TrendPoint>();
+  for (const { period, series, value } of rows) {
+    const point = byPeriod.get(period) ?? ({ period } as TrendPoint);
     point[series] = value;
-    byYear.set(year, point);
+    byPeriod.set(period, point);
   }
-  return [...byYear.values()];
+  return [...byPeriod.values()];
 };

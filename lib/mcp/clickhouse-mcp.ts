@@ -1,30 +1,29 @@
-// Official ClickHouse MCP server over stdio: the app itself starts the process (uvx).
-// No extra service to run.
-// https://github.com/ClickHouse/mcp-clickhouse
 import { createMCPClient, type MCPClient } from "@ai-sdk/mcp";
 import { StdioMCPTransport } from "@ai-sdk/mcp/mcp-stdio";
 import { config } from "../../config.ts";
-import { getEnv } from "../env.ts";
+import { getEnv, type Env } from "../env.ts";
 
 let clientPromise: Promise<MCPClient> | undefined;
 
-const mcpEnv = () => {
-  const env = getEnv();
+const mcpEnv = (
+  env: Pick<
+    Env,
+    "CLICKHOUSE_URL" | "CLICKHOUSE_USER" | "CLICKHOUSE_PASSWORD"
+  > = getEnv(),
+) => {
   const url = new URL(env.CLICKHOUSE_URL);
   return {
-    // only what's needed: the child process doesn't get the other secrets from .env
     PATH: process.env.PATH ?? "",
     HOME: process.env.HOME ?? "",
     CLICKHOUSE_HOST: url.hostname,
-    CLICKHOUSE_PORT: url.port || "8443",
-    CLICKHOUSE_SECURE: String(url.protocol === "https:"),
-    CLICKHOUSE_USER: config.clickhouse.agentUser,
-    CLICKHOUSE_PASSWORD: env.CLICKHOUSE_AGENT_PASSWORD,
+    CLICKHOUSE_PORT: url.port || "8123",
+    CLICKHOUSE_SECURE: "false",
+    CLICKHOUSE_USER: env.CLICKHOUSE_USER,
+    CLICKHOUSE_PASSWORD: env.CLICKHOUSE_PASSWORD,
     CLICKHOUSE_DATABASE: config.clickhouse.database,
   };
 };
 
-// A single MCP process reused across requests
 const getClient = () => {
   clientPromise ??= createMCPClient({
     transport: new StdioMCPTransport({

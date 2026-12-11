@@ -1,11 +1,25 @@
 import { drilldownRequest } from "../../../lib/drilldown/schema.ts";
-import { findGame, getGame, searchGames } from "../../../lib/queries/games.ts";
+import {
+  defaultPeopleLoader,
+  emailOfAlias,
+} from "../../../lib/tools/people.ts";
+import type { People } from "../../../lib/privacy/aliases.ts";
+import { userProfile, userSummaries } from "../../../lib/queries/users.ts";
 import { isAllowedRequestContext } from "../request-context.ts";
 
 export const runtime = "nodejs";
 
-// Chart click = fast path: no LLM, straight to ClickHouse,
-// reusing the same queries the tools use
+const emailOfReference = (reference: string, people: People): string => {
+  const email = reference.trim().toLowerCase();
+  const known = people.all.some((person) => person.email === email);
+  return known ? email : emailOfAlias(reference.trim(), people);
+};
+
+const notFound = (error: unknown) =>
+  Response.json(
+    { error: error instanceof Error ? error.message : String(error) },
+    { status: 404 },
+  );
 
 export async function POST(req: Request) {
   if (!isAllowedRequestContext(req)) {
@@ -21,17 +35,28 @@ export async function POST(req: Request) {
 
   const input = parsed.data;
   const signal = req.signal;
-  if (input.kind === "games") {
-    const result = await searchGames({
-      filters: input.filters,
-      sortBy: "reviews",
+  const people = await defaultPeopleLoader(signal);
+  try {
+    if (input.kind === "users") {
+      const { user } = input.filters;
+      const filters = user
+        ? { ...input.filters, user: emailOfReference(user, people) }
+        : input.filters;
+      const result = await userSummaries(filters, signal);
+      return Response.json({ kind: "users", ...result });
+    }
+    const profile = await userProfile(
+      emailOfReference(input.user, people),
+      undefined,
       signal,
-    });
-    return Response.json({ kind: "games", ...result });
+    );
+    return Response.json({ kind: "user", ...profile });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith("pessoa não encontrada")
+    )
+      return notFound(error);
+    throw error;
   }
-  const result =
-    input.kind === "game"
-      ? await getGame({ appId: input.appId, signal })
-      : await findGame({ name: input.name, filters: input.filters, signal });
-  return Response.json({ kind: "game", ...result });
 }

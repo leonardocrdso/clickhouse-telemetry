@@ -1,6 +1,3 @@
-// OpenRouter ids -> names people recognize, for the model chip in the header:
-// "nvidia/nemotron-3-ultra-550b-a55b:free" -> { provider: "nvidia", name: "Nemotron 3 Ultra", free: true }
-// Pure and dependency-free: safe to import in the browser (config.ts has no secrets either)
 const SIZE = /^a?\d+(\.\d+)?[bm]$/i; // parameter counts: 550b, a55b, 31b
 const ACRONYM = /^(vl|it|r\d*|moe|xl|v\d+)$/i;
 
@@ -8,7 +5,8 @@ export const modelLabel = (id: string) => {
   const [rawProvider = "", rawName = id] = id.includes("/")
     ? id.split("/", 2)
     : ["", id];
-  const [slug = "", tier] = rawName.split(":");
+  const [rawSlug = "", tier] = rawName.split(":");
+  const slug = rawSlug.replace(/(\d)-(\d)/g, "$1.$2");
   const name = slug
     .split("-")
     .filter((part) => part && !SIZE.test(part))

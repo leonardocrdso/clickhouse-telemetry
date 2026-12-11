@@ -13,14 +13,14 @@ import { runQueryInput, type SqlChart } from "../lib/tools/run-query.ts";
 
 const months = Array.from({ length: 12 }, (_, i) => ({
   month: i + 1,
-  releases: 1000 + i * 50,
-  avg_rating: 0.7 + i / 100,
+  hours: 1000 + i * 50,
+  ratio: 0.7 + i / 100,
 }));
-const columns = ["month", "releases", "avg_rating"];
+const columns = ["month", "hours", "ratio"];
 const chart = (overrides: Partial<SqlChart>): SqlChart => ({
   type: "bar",
   x: "month",
-  y: ["releases"],
+  y: ["hours"],
   ...overrides,
 });
 
@@ -29,13 +29,13 @@ describe("free-SQL charts (no LLM, no database)", () => {
     // the bug from QA: 4 y columns used to reject the whole call (max 3)
     it("accepts many y columns and falls back on unknown values", () => {
       const parsed = runQueryInput.parse({
-        title: "Top indies of July",
+        title: "Top people of the month",
         query: "SELECT 1",
         chart: {
           type: "spaghetti",
-          x: "name",
-          y: ["release_date", "score", "total_reviews", "price"],
-          drilldown: { by: "nonsense", filters: { platform: "amiga" } },
+          x: "user_email",
+          y: ["hours", "cost", "tokens", "sessions"],
+          drilldown: { by: "nonsense", filters: { seatType: "gold" } },
         },
       });
       assert.equal(parsed.chart.type, "table");
@@ -48,11 +48,11 @@ describe("free-SQL charts (no LLM, no database)", () => {
   describe("resolveChart degrades to the closest drawable chart", () => {
     it("keeps a valid chart and drops non-numeric measures", () => {
       const spec = resolveChart(
-        chart({ y: ["releases", "month_name"] }),
+        chart({ y: ["hours", "month_name"] }),
         columns,
         months,
       );
-      assert.deepEqual(spec?.y, ["releases"]);
+      assert.deepEqual(spec?.y, ["hours"]);
     });
 
     it("pie with many slices -> treemap; heatmap without series -> bar", () => {
@@ -73,7 +73,7 @@ describe("free-SQL charts (no LLM, no database)", () => {
       );
       assert.equal(
         resolveChart(
-          chart({ type: "bubble", x: "releases", y: ["avg_rating"] }),
+          chart({ type: "bubble", x: "hours", y: ["ratio"] }),
           columns,
           months,
         )?.type,
@@ -81,7 +81,7 @@ describe("free-SQL charts (no LLM, no database)", () => {
       );
       assert.equal(
         resolveChart(
-          chart({ type: "radar", y: ["releases", "avg_rating"] }),
+          chart({ type: "radar", y: ["hours", "ratio"] }),
           columns,
           months,
         )?.type,
@@ -117,17 +117,17 @@ describe("free-SQL charts (no LLM, no database)", () => {
   });
 
   it("puts a 0-1 rating on a second axis next to counts in the thousands", () => {
-    assert.deepEqual(splitAxes(months, ["releases", "avg_rating"]), {
-      left: ["releases"],
-      right: ["avg_rating"],
+    assert.deepEqual(splitAxes(months, ["hours", "ratio"]), {
+      left: ["hours"],
+      right: ["ratio"],
     });
-    assert.deepEqual(splitAxes(months, ["releases"]), {
-      left: ["releases"],
+    assert.deepEqual(splitAxes(months, ["hours"]), {
+      left: ["hours"],
       right: [],
     });
-    assert.deepEqual(splitAxes(months, ["releases", "avg_rating"], true), {
-      left: ["releases"],
-      right: ["avg_rating"],
+    assert.deepEqual(splitAxes(months, ["hours", "ratio"], true), {
+      left: ["hours"],
+      right: ["ratio"],
     });
   });
 
@@ -158,65 +158,83 @@ describe("free-SQL charts (no LLM, no database)", () => {
     });
   });
 
-  describe("a click becomes a drill-down without the LLM", () => {
-    it("the QA case: month 7 of indie releases with 100+ reviews", () => {
-      const request = drilldownFor(
-        chart({
-          drilldown: {
-            by: "month",
-            filters: { genre: "Indie", minReviews: 100 },
-          },
+  describe("a click becomes a drill-down without the LLM (AC-015)", () => {
+    it("by user opens the profile; a user_email column is guessed as user", () => {
+      assert.deepEqual(
+        drilldownFor(chart({ x: "who", drilldown: { by: "user" } }), {
+          who: "u-1a2b3c4d",
         }),
-        { month: 7, releases: 1300 },
+        { kind: "user", user: "u-1a2b3c4d" },
       );
-      assert.deepEqual(request, {
-        kind: "games",
-        filters: { genre: "Indie", minReviews: 100, month: 7 },
-      });
+      assert.deepEqual(
+        drilldownFor(chart({ x: "user_email" }), { user_email: "u-1a2b3c4d" }),
+        { kind: "user", user: "u-1a2b3c4d" },
+      );
     });
 
-    it("app_id opens the game card; a game name looks the game up", () => {
+    it("day, model and seat_type open the filtered people list", () => {
       assert.deepEqual(
-        drilldownFor(chart({ x: "name" }), { name: "Hades", app_id: 1145360 }),
+        drilldownFor(
+          chart({
+            x: "day",
+            drilldown: { by: "day", filters: { source: "claude-code" } },
+          }),
+          { day: "2026-12-10" },
+        ),
         {
-          kind: "game",
-          appId: 1145360,
+          kind: "users",
+          filters: { source: "claude-code", day: "2026-12-10" },
         },
       );
       assert.deepEqual(
-        drilldownFor(chart({ x: "name", drilldown: { by: "game" } }), {
-          name: "Hades",
+        drilldownFor(chart({ x: "m", drilldown: { by: "model" } }), {
+          m: "claude-haiku-5-5",
         }),
-        {
-          kind: "gameByName",
-          name: "Hades",
-          filters: {},
-        },
+        { kind: "users", filters: { model: "claude-haiku-5-5" } },
+      );
+      assert.deepEqual(
+        drilldownFor(chart({ x: "s", drilldown: { by: "seat_type" } }), {
+          s: "premium",
+        }),
+        { kind: "users", filters: { seatType: "premium" } },
       );
     });
 
     it("guesses from column names in en/pt/es when the model gave no hint", () => {
-      assert.equal(guessDrilldownBy("genero"), "genre");
-      assert.equal(guessDrilldownBy("mes"), "month");
-      assert.equal(guessDrilldownBy("ano"), "year");
-      assert.equal(guessDrilldownBy("tag_b"), "tag");
-      assert.equal(guessDrilldownBy("tipo_publisher"), "publisher");
-      assert.equal(guessDrilldownBy("avg_revenue"), "none");
+      assert.equal(guessDrilldownBy("user_email"), "user");
+      assert.equal(guessDrilldownBy("pessoa"), "user");
+      assert.equal(guessDrilldownBy("modelo"), "model");
+      assert.equal(guessDrilldownBy("dia"), "day");
+      assert.equal(guessDrilldownBy("seat_type"), "seat_type");
+      assert.equal(guessDrilldownBy("fonte"), "source");
+      assert.equal(guessDrilldownBy("avg_cost"), "none");
     });
 
-    it("a heatmap cell narrows by both axes; unknown columns have no mapping", () => {
+    it("a stacked segment narrows by both axes; invalid values have no mapping", () => {
       assert.deepEqual(
-        drilldownFor(chart({ x: "year", series: "genre" }), {
-          year: 2021,
-          genre: "RPG",
+        drilldownFor(chart({ x: "day", series: "model" }), {
+          day: "2026-12-10",
+          model: "claude-haiku-5-5",
         }),
         {
-          kind: "games",
-          filters: { yearFrom: 2021, yearTo: 2021, genre: "RPG" },
+          kind: "users",
+          filters: { day: "2026-12-10", model: "claude-haiku-5-5" },
         },
       );
       assert.equal(
         drilldownFor(chart({ x: "bucket" }), { bucket: "veteran" }),
+        undefined,
+      );
+      assert.equal(
+        drilldownFor(chart({ x: "day", drilldown: { by: "day" } }), {
+          day: "yesterday",
+        }),
+        undefined,
+      );
+      assert.equal(
+        drilldownFor(chart({ x: "s", drilldown: { by: "seat_type" } }), {
+          s: "gold",
+        }),
         undefined,
       );
     });
@@ -225,7 +243,11 @@ describe("free-SQL charts (no LLM, no database)", () => {
   it("only valid clicks from messages in the thread reach the model", () => {
     const clicks = recentClicks(
       [
-        { messageId: "a", label: "Top games · RPG", games: ["Elden Ring"] },
+        {
+          messageId: "a",
+          label: "Top people · premium",
+          people: ["u-1a2b3c4d"],
+        },
         { messageId: "other-thread", label: "x" },
         { messageId: "a", label: 42 },
         { messageId: "a", label: "y".repeat(500) },
@@ -235,8 +257,8 @@ describe("free-SQL charts (no LLM, no database)", () => {
     // the malformed entry is dropped alone; a long label is trimmed, not rejected
     assert.equal(clicks.length, 2);
     assert.deepEqual(clicks[0], {
-      label: "Top games · RPG",
-      games: ["Elden Ring"],
+      label: "Top people · premium",
+      people: ["u-1a2b3c4d"],
     });
     assert.equal(clicks[1]!.label.length, 200);
     assert.deepEqual(recentClicks("garbage", new Set(["a"])), []);
@@ -259,19 +281,7 @@ describe("free-SQL charts (no LLM, no database)", () => {
       assert.equal(grid.min, 0.8);
     });
 
-    it("a YYYY-MM point keeps its year", () => {
-      assert.deepEqual(
-        drilldownFor(chart({ x: "month", drilldown: { by: "month" } }), {
-          month: "2024-07",
-        }),
-        {
-          kind: "games",
-          filters: { month: 7, yearFrom: 2024, yearTo: 2024 },
-        },
-      );
-    });
-
-    it("a bare name column is not guessed as a game (it may be a company)", () => {
+    it("a bare name column is not guessed as anything", () => {
       assert.equal(guessDrilldownBy("name"), "none");
       assert.equal(
         drilldownFor(chart({ x: "name" }), { name: "Valve" }),

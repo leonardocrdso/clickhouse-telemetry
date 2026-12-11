@@ -1,23 +1,18 @@
 "use client";
-
-// Generative UI: each server tool (lib/tools) gets a component with the SAME name.
-// Tools run on the backend (type: 'backend'); here we only say how to render the result.
 import type { ToolCallMessagePartProps, Toolkit } from "@assistant-ui/react";
 import type { ComponentType } from "react";
 import { RankChart } from "./charts/rank-chart";
 import { ScatterChart } from "./charts/scatter-chart";
 import { TrendChart } from "./charts/trend-chart";
-import { GameSearch } from "./games/game-search";
-import { GameShowcase } from "./games/game-showcase";
+import { SeatReview } from "./seats/seat-review";
 import { NextSteps } from "./next-steps";
 import type { SuggestNextStepsInput } from "../../lib/tools/suggest-next-steps.ts";
 import { SqlResult } from "./sql/sql-result";
+import { UserProfileCard } from "./users/user-profile";
 import { ToolError, ToolLoading } from "./tool-card";
 import { ToolFallback } from "@/components/assistant-ui/elements/tool-fallback.aui";
 import { useI18n } from "@/components/i18n/locale-provider";
 import type { Messages } from "@/lib/i18n/index.ts";
-
-// zod validation error, tool exception... becomes readable text
 const errorMessage = (error: unknown, fallback: string): string => {
   if (typeof error === "string") return error;
   if (error && typeof error === "object") {
@@ -33,9 +28,6 @@ const errorMessage = (error: unknown, fallback: string): string => {
   }
   return fallback;
 };
-
-// Like ChatGPT/Claude: a collapsible "Used tool: rank_by" block (expand to see the parameters)
-// and, right below, the component with the result. Also handles running, error and cancelled.
 type ToolKey = keyof Messages["tool"]["loading"];
 
 const render = <T,>(Component: ComponentType<{ output: T }>, key: ToolKey) =>
@@ -47,8 +39,6 @@ const render = <T,>(Component: ComponentType<{ output: T }>, key: ToolKey) =>
     isError,
   }: ToolCallMessagePartProps<Record<string, unknown>, T>) {
     const { t } = useI18n();
-    // invalid tool input (zod): the SDK sends the error back to the model, which retries.
-    // The user gets a short note instead of the raw validation dump
     const friendly = (message: string) =>
       message.startsWith("Invalid input for tool")
         ? t.tool.invalidInput
@@ -95,8 +85,6 @@ const render = <T,>(Component: ComponentType<{ output: T }>, key: ToolKey) =>
       </div>
     );
   };
-
-// Next steps: no frame and no "Used tool" block, just the buttons at the end of the answer
 const NextStepsRender = ({
   result,
   status,
@@ -119,15 +107,15 @@ export const toolkit: Toolkit = {
     display: "standalone",
     render: render(ScatterChart, "compare_scatter"),
   },
-  search_games: {
+  show_user: {
     type: "backend",
     display: "standalone",
-    render: render(GameSearch, "search_games"),
+    render: render(UserProfileCard, "show_user"),
   },
-  show_game: {
+  seat_review: {
     type: "backend",
     display: "standalone",
-    render: render(GameShowcase, "show_game"),
+    render: render(SeatReview, "seat_review"),
   },
   run_query: {
     type: "backend",

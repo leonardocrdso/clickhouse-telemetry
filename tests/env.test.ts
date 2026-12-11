@@ -3,37 +3,37 @@ import { describe, it } from "node:test";
 import { randomUUID } from "node:crypto";
 import { parseEnv } from "../lib/env.ts";
 
-// test values are generated, never hardcoded: no secret-looking literals in the repo
-const strongPassword = () => `Aa1!${randomUUID()}`;
-const weakPassword = () => randomUUID().replaceAll("-", "").replace(/\d/g, "x");
-
 const valid = {
-  OPENROUTER_API_KEY: `test-${randomUUID()}`,
-  CLICKHOUSE_URL: "https://abc123.us-east-1.aws.clickhouse.cloud:8443",
-  CLICKHOUSE_ADMIN_PASSWORD: randomUUID(),
-  CLICKHOUSE_AGENT_PASSWORD: strongPassword(),
+  ANTHROPIC_API_KEY: `test-${randomUUID()}`,
+  CLICKHOUSE_URL: "http://clickhouse.interno:8123/",
+  CLICKHOUSE_USER: "usuario_leitura",
+  CLICKHOUSE_PASSWORD: randomUUID(),
+  PSEUDONYM_SECRET: randomUUID(),
 };
 
 describe("env", () => {
-  it("accepts a complete .env and defaults the admin user", () => {
+  it("accepts a complete .env and strips the trailing slash from the URL", () => {
     const env = parseEnv(valid);
-    assert.equal(env.CLICKHOUSE_ADMIN_USER, "default");
-    assert.equal(env.CLICKHOUSE_URL, valid.CLICKHOUSE_URL);
+    assert.equal(env.CLICKHOUSE_URL, "http://clickhouse.interno:8123");
+    assert.equal(env.CLICKHOUSE_USER, "usuario_leitura");
   });
 
   it("lists every missing variable in a single error", () => {
+    const rest = {
+      CLICKHOUSE_URL: valid.CLICKHOUSE_URL,
+      CLICKHOUSE_USER: valid.CLICKHOUSE_USER,
+    };
     assert.throws(
-      () => parseEnv({}),
+      () => parseEnv(rest),
       (error: Error) => {
         for (const name of [
-          "OPENROUTER_API_KEY",
-          "CLICKHOUSE_URL",
-          "CLICKHOUSE_ADMIN_PASSWORD",
-          "CLICKHOUSE_AGENT_PASSWORD",
+          "ANTHROPIC_API_KEY",
+          "CLICKHOUSE_PASSWORD",
+          "PSEUDONYM_SECRET",
         ]) {
           assert.match(error.message, new RegExp(name));
         }
-        assert.match(error.message, /NOTES\.md/);
+        assert.doesNotMatch(error.message, /CLICKHOUSE_URL|CLICKHOUSE_USER/);
         return true;
       },
     );
@@ -41,15 +41,14 @@ describe("env", () => {
 
   it("rejects an invalid URL", () => {
     assert.throws(
-      () => parseEnv({ ...valid, CLICKHOUSE_URL: "abc123.clickhouse.cloud" }),
+      () => parseEnv({ ...valid, CLICKHOUSE_URL: "clickhouse.interno" }),
       /CLICKHOUSE_URL/,
     );
   });
 
-  it("rejects a weak agent password before ClickHouse does", () => {
-    assert.throws(
-      () => parseEnv({ ...valid, CLICKHOUSE_AGENT_PASSWORD: weakPassword() }),
-      /CLICKHOUSE_AGENT_PASSWORD.*12\+ characters/,
-    );
+  it("does not ask for admin credentials or a strong password", () => {
+    const env = parseEnv({ ...valid, CLICKHOUSE_PASSWORD: "weak" });
+    assert.equal(env.CLICKHOUSE_PASSWORD, "weak");
+    assert.equal("CLICKHOUSE_ADMIN_USER" in env, false);
   });
 });

@@ -8,22 +8,19 @@ import {
   XIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useReveal } from "@/components/people/use-people";
 import { useI18n } from "@/components/i18n/locale-provider";
-import { GameDetailView } from "../games/game-detail";
-import { GameGrid } from "../games/game-grid";
 import { SqlDetails } from "../sql-details";
 import { StatsFooter } from "../stats-footer";
+import { UserList } from "../users/user-list";
+import { UserProfileView } from "../users/user-profile";
 import type { Drilldown } from "./use-drilldown";
-
-// Click result, shown inside the same card (right below the chart).
-// A click never sends a message by itself: asking the agent is an explicit, secondary action.
 export const DrilldownPanel = ({ drilldown }: { drilldown: Drilldown }) => {
   const { state, open, cancel } = drilldown;
   const { t } = useI18n();
+  const reveal = useReveal();
   const aui = useAui();
   if (state.status === "idle") return null;
-
-  // we are inside a message: thread().append() sends a new user message to the conversation
   const askAgent = () => aui.thread().append(t.card.askPrompt(state.label));
   const askButton = (
     <Button variant="outline" size="sm" onClick={askAgent}>
@@ -34,7 +31,7 @@ export const DrilldownPanel = ({ drilldown }: { drilldown: Drilldown }) => {
   return (
     <div className="mt-4 space-y-3 border-t pt-4">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-medium">{state.label}</p>
+        <p className="text-sm font-medium">{reveal(state.label)}</p>
         {state.status === "loading" ? (
           <Button variant="ghost" size="sm" onClick={cancel}>
             <Loader2Icon className="size-3.5 animate-spin" /> {t.card.cancel}{" "}
@@ -60,20 +57,23 @@ export const DrilldownPanel = ({ drilldown }: { drilldown: Drilldown }) => {
 
       {state.status === "done" && (
         <>
-          {state.result.kind === "games" ? (
-            <GameGrid
-              games={state.result.rows}
-              onSelect={(game) =>
-                open(game.name, { kind: "game", appId: game.app_id })
-              }
-            />
+          {state.result.kind === "users" ? (
+            <>
+              <UserList
+                users={state.result.rows}
+                onSelect={(user) =>
+                  open(user.userEmail, { kind: "user", user: user.userEmail })
+                }
+              />
+              <StatsFooter stats={state.result.stats} />
+              <SqlDetails sql={state.result.sql} params={state.result.params} />
+            </>
           ) : (
-            state.result.rows[0] && (
-              <GameDetailView game={state.result.rows[0]} />
-            )
+            <>
+              <UserProfileView profile={state.result} />
+              <SqlDetails sql={state.result.sql} />
+            </>
           )}
-          <StatsFooter stats={state.result.stats} />
-          <SqlDetails sql={state.result.sql} params={state.result.params} />
           <div className="flex justify-end">{askButton}</div>
         </>
       )}

@@ -1,12 +1,29 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Tool } from "ai";
+import { aliasFor, buildPeople } from "../lib/privacy/aliases.ts";
 import {
   cleanError,
   createRunQueryTool,
   runQueryInput,
   type RunQueryOutput,
 } from "../lib/tools/run-query.ts";
+
+Object.assign(process.env, {
+  ANTHROPIC_API_KEY: "test-key",
+  CLICKHOUSE_URL: "http://localhost:8123",
+  CLICKHOUSE_USER: "test",
+  CLICKHOUSE_PASSWORD: "test",
+  PSEUDONYM_SECRET: "fixed-test-secret",
+});
+
+const MARIA = "maria.silva@example.com";
+const people = buildPeople([MARIA]);
+const loadPeople = async () => people;
+const newTool = (
+  mcp: { tool: Tool },
+  state: { failures: number } = { failures: 0 },
+) => createRunQueryTool(mcp.tool, state, loadPeople);
 
 // Fake MCP: returns the same shape as mcp-clickhouse ({columns, rows} as JSON text)
 const fakeMcp = (
@@ -28,10 +45,14 @@ const fakeMcp = (
 };
 
 const options = { toolCallId: "t", messages: [] };
-const chart = { type: "horizontal-bar" as const, x: "name", y: ["revenue"] };
+const chart = {
+  type: "horizontal-bar" as const,
+  x: "user_email",
+  y: ["hours"],
+};
 const run = (tool: ReturnType<typeof createRunQueryTool>, query: string) =>
   tool.execute!(
-    { title: "Revenue", query, chart },
+    { title: "Hours", query, chart },
     options as never,
   ) as Promise<RunQueryOutput>;
 
@@ -55,20 +76,22 @@ describe("run_query: SQL via MCP with a chart picked by the model (no LLM)", () 
   it("sends only the SQL to the MCP and returns rows + title + chart to the UI", async () => {
     const mcp = fakeMcp(() => ({
       text: JSON.stringify({
-        columns: ["name", "revenue"],
-        rows: [["Palworld", 1.6e9]],
+        columns: ["user_email", "hours"],
+        rows: [["a@x.com", 12.5]],
       }),
     }));
     const output = await run(
-      createRunQueryTool(mcp.tool),
-      "SELECT name, revenue FROM games",
+      newTool(mcp),
+      "SELECT user_email, hours FROM metrics_daily",
     );
 
-    assert.deepEqual(mcp.calls, [{ query: "SELECT name, revenue FROM games" }]);
+    assert.deepEqual(mcp.calls, [
+      { query: "SELECT user_email, hours FROM metrics_daily" },
+    ]);
     assert.equal(output.ok, true);
-    assert.equal(output.title, "Revenue");
+    assert.equal(output.title, "Hours");
     assert.deepEqual(output.chart, chart);
-    assert.deepEqual(output.ok && output.rows, [["Palworld", 1.6e9]]);
+    assert.deepEqual(output.ok && output.rows, [["a@x.com", 12.5]]);
   });
 
   it("reads NaN/Infinity from the MCP as null instead of failing the query", async () => {
@@ -76,7 +99,7 @@ describe("run_query: SQL via MCP with a chart picked by the model (no LLM)", () 
     const mcp = fakeMcp(() => ({
       text: '{"columns": ["group", "avg", "max"], "rows": [["Base only", 12.5, Infinity], ["Has edition", NaN, -Infinity]]}',
     }));
-    const output = await run(createRunQueryTool(mcp.tool), "SELECT 1");
+    const output = await run(newTool(mcp), "SELECT 1");
     assert.equal(output.ok, true);
     assert.deepEqual(output.ok && output.rows, [
       ["Base only", 12.5, null],
@@ -88,7 +111,7 @@ describe("run_query: SQL via MCP with a chart picked by the model (no LLM)", () 
     const mcp = fakeMcp(() => ({
       text: '{"columns": ["name"], "rows": [["NaN Hunter, Infinity Edition"]]}',
     }));
-    const output = await run(createRunQueryTool(mcp.tool), "SELECT 1");
+    const output = await run(newTool(mcp), "SELECT 1");
     assert.deepEqual(output.ok && output.rows, [
       ["NaN Hunter, Infinity Edition"],
     ]);
@@ -99,10 +122,10 @@ describe("run_query: SQL via MCP with a chart picked by the model (no LLM)", () 
       isError: true,
       text: "Code: 47. Unknown identifier ownres",
     }));
-    const tool = createRunQueryTool(mcp.tool, { failures: 0 });
+    const tool = newTool(mcp);
 
     for (const attempt of [1, 2, 3]) {
-      const output = await run(tool, "SELECT ownres FROM games");
+      const output = await run(tool, "SELECT ownres FROM metrics_daily");
       assert.equal(output.ok, false);
       assert.equal(output.attempt, attempt);
       assert.match(!output.ok ? output.error : "", /ownres/);
@@ -122,5 +145,103 @@ describe("run_query: SQL via MCP with a chart picked by the model (no LLM)", () 
     const cleaned = cleanError(raw);
     assert.match(cleaned, /Maybe you meant: \['publishers'\]/);
     assert.doesNotMatch(cleaned, /clickhouse\.cloud|abc123|version 26/);
+  });
+
+  describe("privacy", () => {
+    const toModel = (output: RunQueryOutput) =>
+      JSON.stringify(
+        newTool({ tool: {} as Tool }).toModelOutput!({
+          toolCallId: "t",
+          input: {},
+          output,
+        } as never),
+      );
+
+    it("swaps the alias for the e-mail only on the way to ClickHouse (AC-007)", async () => {
+      const alias = aliasFor(MARIA);
+      const mcp = fakeMcp(() => ({
+        text: JSON.stringify({
+          columns: ["user_email", "hours"],
+          rows: [[MARIA, 3.5]],
+        }),
+      }));
+      const output = await run(
+        newTool(mcp),
+        `SELECT user_email, hours FROM metrics_daily WHERE user_email = '${alias}'`,
+      );
+
+      assert.deepEqual(mcp.calls, [
+        {
+          query: `SELECT user_email, hours FROM metrics_daily WHERE user_email = '${MARIA}'`,
+        },
+      ]);
+      assert.deepEqual(output.ok && output.rows, [[MARIA, 3.5]]);
+      const json = toModel(output);
+      assert.doesNotMatch(json, /@/);
+      assert.ok(json.includes(alias));
+    });
+
+    it("an unknown alias fails as a counted error and never reaches the MCP", async () => {
+      const mcp = fakeMcp(() => ({ text: "{}" }));
+      const state = { failures: 0 };
+      const output = await run(
+        newTool(mcp, state),
+        "SELECT 1 WHERE user_email = 'u-00000000'",
+      );
+      assert.equal(output.ok, false);
+      assert.match(
+        !output.ok ? output.error : "",
+        /pessoa não encontrada: u-00000000/,
+      );
+      assert.equal(mcp.calls.length, 0);
+      assert.equal(state.failures, 1);
+    });
+
+    it("refuses forbidden fields before executing and counts a failure (AC-008)", async () => {
+      const mcp = fakeMcp(() => ({ text: "{}" }));
+      const state = { failures: 0 };
+      const tool = newTool(mcp, state);
+      for (const query of [
+        "SELECT attributes['workspace.host_paths'] FROM metrics",
+        "SELECT attributes['error'] FROM events",
+      ]) {
+        const output = await run(tool, query);
+        assert.equal(output.ok, false);
+        assert.match(toModel(output), /campo bloqueado por privacidade/);
+      }
+      assert.equal(mcp.calls.length, 0);
+      assert.equal(state.failures, 2);
+    });
+
+    it("drops forbidden columns, keys and paths from what the model sees (AC-008)", async () => {
+      const mcp = fakeMcp(() => ({
+        text: JSON.stringify({
+          columns: ["user_email", "error", "attributes", "note"],
+          rows: [
+            [
+              MARIA,
+              "boom",
+              { "workspace.host_paths": "/x", ok: 1 },
+              "C:\\Users\\fulano\\a",
+            ],
+          ],
+        }),
+      }));
+      const output = await run(newTool(mcp), "SELECT * FROM events");
+      assert.equal(output.ok, true);
+      const json = toModel(output);
+      assert.doesNotMatch(json, /@|boom|host_paths|fulano|"error"/);
+      assert.match(json, /"ok":1/);
+    });
+
+    it("sanitizes ClickHouse errors that echo an e-mail", async () => {
+      const mcp = fakeMcp(() => ({
+        isError: true,
+        text: `Code: 62. Syntax error near ${MARIA}`,
+      }));
+      const output = await run(newTool(mcp), "SELECT 1 FROM nope");
+      assert.match(!output.ok ? output.error : "", /@/);
+      assert.doesNotMatch(toModel(output), /@/);
+    });
   });
 });

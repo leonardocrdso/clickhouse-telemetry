@@ -4,18 +4,14 @@ import { config } from "../config.ts";
 import { modelLabel, withPreferred } from "../lib/model-label.ts";
 
 describe("model chip in the header", () => {
-  it("turns OpenRouter ids into readable names", () => {
-    assert.deepEqual(modelLabel("nvidia/nemotron-3-ultra-550b-a55b:free"), {
-      id: "nvidia/nemotron-3-ultra-550b-a55b:free",
-      provider: "nvidia",
-      name: "Nemotron 3 Ultra",
-      free: true,
+  it("turns Anthropic ids into readable names", () => {
+    assert.deepEqual(modelLabel("claude-haiku-5-5"), {
+      id: "claude-haiku-5-5",
+      provider: "",
+      name: "Claude Haiku 5.5",
+      free: false,
     });
-    assert.equal(
-      modelLabel("nvidia/nemotron-3.5-super-vl:free").name,
-      "Nemotron 3.5 Super VL",
-    );
-    assert.equal(modelLabel("anthropic/claude-sonnet-4").free, false);
+    assert.equal(modelLabel("claude-sonnet-5-5").name, "Claude Sonnet 5.5");
   });
 
   it("labels every model in config.ts", () => {

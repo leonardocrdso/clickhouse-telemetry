@@ -1,4 +1,4 @@
-import { getAgentClient } from "./client.ts";
+import { getClient } from "./client.ts";
 
 export type QueryStats = {
   elapsedMs: number;
@@ -27,7 +27,7 @@ export const runQuery = async <T>({
   signal,
 }: RunQueryOptions): Promise<QueryResult<T>> => {
   const startedAt = performance.now();
-  const resultSet = await getAgentClient().query({
+  const resultSet = await getClient().query({
     query: sql,
     query_params: params,
     format: "JSONEachRow",

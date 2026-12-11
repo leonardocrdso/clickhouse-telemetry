@@ -1,8 +1,15 @@
 import { tool, type JSONValue, type Tool } from "ai";
 import { z } from "zod";
 import { config } from "../../config.ts";
+import {
+  aliasesToEmails,
+  blockedField,
+  forModel,
+  forModelTable,
+} from "../privacy/for-model.ts";
 import { filtersSchema } from "../queries/filters.ts";
 import { describeSchema } from "../queries/schema.ts";
+import { defaultPeopleLoader, type PeopleLoader } from "./people.ts";
 
 type SqlState = { failures: number };
 
@@ -27,17 +34,13 @@ export const SQL_CHART_TYPES = [
   "table",
 ] as const;
 
-// what a click on an item means, so the UI can open its games without asking the LLM
+// what a click on an item means, so the UI can open the matching people without asking the LLM
 export const DRILLDOWN_BY = [
-  "game",
-  "genre",
-  "tag",
-  "category",
-  "publisher",
-  "developer",
-  "year",
-  "month",
-  "platform",
+  "user",
+  "model",
+  "source",
+  "seat_type",
+  "day",
   "none",
 ] as const;
 
@@ -51,10 +54,10 @@ export const sqlChartSchema = z
           "bar/horizontal-bar: ranking (horizontal for long names)",
           "stacked-bar: parts of a total per category (needs series)",
           "line/area: evolution over time; stacked-area: composition over time (needs series)",
-          "combo: two measures on different scales over the same x (e.g. releases and avg rating per month): first y = bars on the left axis, the others = lines on the right axis",
+          "combo: two measures on different scales over the same x (e.g. active hours and estimated cost per day): first y = bars on the left axis, the others = lines on the right axis",
           "pie: composition with up to 6 slices; treemap: composition with many items",
           "scatter: two measures per item (x and y[0]); bubble: scatter + size column",
-          "heatmap: a measure across two categories (x, series, y[0]), e.g. rating by genre × year",
+          "heatmap: a measure across two categories (x, series, y[0]), e.g. hours by person × day",
           "radar: compare a few items (series rows) across several measures (y columns)",
           "kpi: one row of headline numbers (e.g. an average or a comparison of 2-4 values)",
           "table: everything else",
@@ -69,14 +72,14 @@ export const sqlChartSchema = z
       .array(z.string())
       .min(1)
       .describe(
-        "Numeric column(s) to plot. In a scatter, the 2nd measure. Bar/line/area put measures with very different scales on a second axis automatically; prefer combo when mixing a count with a rating or revenue",
+        "Numeric column(s) to plot. In a scatter, the 2nd measure. Bar/line/area put measures with very different scales on a second axis automatically; prefer combo when mixing hours with cost or a count",
       ),
     series: z
       .string()
       .optional()
       .catch(undefined)
       .describe(
-        "Optional: column that splits the series when the result is in long format (e.g. year, publisher, games -> series: publisher). Required for stacked-bar, stacked-area and heatmap",
+        "Optional: column that splits the series when the result is in long format (e.g. day, model, hours -> series: model). Required for stacked-bar, stacked-area and heatmap",
       ),
     size: z
       .string()
@@ -89,13 +92,13 @@ export const sqlChartSchema = z
           .enum(DRILLDOWN_BY)
           .catch("none")
           .describe(
-            "What the x value of a clicked item is (game name, genre, tag, year, month 1-12...). The UI then lists that item's games straight from ClickHouse, without a new question. If the SELECT has an app_id column, a click opens the game card",
+            "What the x value of a clicked item is (person alias, model, source, seat_type or day YYYY-MM-DD). The UI then opens that person's profile or the filtered people list straight from ClickHouse, without a new question",
           ),
         filters: filtersSchema
           .optional()
           .catch(undefined)
           .describe(
-            "The WHERE of your query expressed as filters (e.g. genre Indie, minReviews 100), so the clicked item's games match what the chart counted",
+            "The WHERE of your query expressed as filters (e.g. days 30, source claude-code, seatType premium), so the clicked item's people match what the chart counted",
           ),
       })
       .optional()
@@ -179,14 +182,29 @@ export const cleanError = (message: string) =>
     .trim()
     .slice(0, 600);
 
+const BLOCKED_MESSAGE =
+  "campo bloqueado por privacidade: workspace.host_paths and the error attribute cannot be queried";
+
+type McpRunner = (
+  query: string,
+  options: Parameters<NonNullable<Tool["execute"]>>[1],
+) => Promise<McpCallResult>;
+
+const runOnMcp =
+  (mcpRunQuery: Tool): McpRunner =>
+  async (query, options) =>
+    (await mcpRunQuery.execute!({ query }, options)) as McpCallResult;
+
 // Wraps the MCP run_query: counts failures per message and returns useful errors
 // so the model can fix itself. After N failures, it tells the model to give up.
 export const createRunQueryTool = (
   mcpRunQuery: Tool,
   state: SqlState = { failures: 0 },
-) =>
-  tool({
-    description: `Runs a SELECT on ClickHouse (database "${config.clickhouse.database}") through the official MCP server. JOINs between games, game_tags, game_packages, companies and tag_pairs are allowed. Use it when no other tool answers the question. Call describe_schema first to see the columns and JOIN keys. Always pick how to visualize it in chart.`,
+  loadPeopleFn: PeopleLoader = defaultPeopleLoader,
+) => {
+  const callMcp = runOnMcp(mcpRunQuery);
+  return tool({
+    description: `Runs a SELECT on ClickHouse (database "${config.clickhouse.database}") through the official MCP server. Tables: metrics_daily (preferred), metrics, events, spans, user_first_seen. People appear as aliases (u-xxxxxxxx): use them in SQL as if they were the e-mail. Use it when no other tool answers the question. Call describe_schema first to see the columns and rules. Always pick how to visualize it in chart.`,
     inputSchema: runQueryInput,
     execute: async (
       { query, title, chart },
@@ -201,12 +219,13 @@ export const createRunQueryTool = (
           error: "Attempt limit reached",
         };
       }
+      if (blockedField(query)) {
+        state.failures++;
+        return { ...common, ok: false, gaveUp: false, error: BLOCKED_MESSAGE };
+      }
       try {
-        // only the SQL goes to the MCP server; title and chart are for the UI
-        const result = (await mcpRunQuery.execute!(
-          { query },
-          options,
-        )) as McpCallResult;
+        const people = await loadPeopleFn(options.abortSignal);
+        const result = await callMcp(aliasesToEmails(query, people), options);
         if (result.isError) throw new Error(textOf(result));
         return { ...common, ok: true, ...parseRows(result) };
       } catch (error) {
@@ -226,13 +245,17 @@ export const createRunQueryTool = (
     },
     toModelOutput: ({ output }) => {
       if (output.ok) {
+        const table = forModelTable({
+          columns: output.columns,
+          rows: output.rows.slice(0, 20),
+        });
         return {
           type: "json",
           value: {
-            columns: output.columns,
+            columns: table.columns,
             totalRows: output.rows.length,
-            sample: output.rows.slice(0, 20) as JSONValue[],
-            note: "The user is already seeing the chart/table. Comment on the highlights in 1-3 sentences.",
+            sample: table.rows as JSONValue[],
+            note: "The user is already seeing the chart/table. Comment on the highlights in 1-3 sentences. Cost is an estimate at API prices, not an invoice.",
           },
         };
       }
@@ -245,7 +268,10 @@ export const createRunQueryTool = (
       }
       return {
         type: "text",
-        value: `ClickHouse error (attempt ${output.attempt} of ${config.llm.maxSqlFailures}): ${output.error}\n${output.hint ? `${output.hint}\nFix the SQL using only these names.` : "Fix the SQL. If the error is about a column or table, call describe_schema."}`,
+        value: forModel(
+          `ClickHouse error (attempt ${output.attempt} of ${config.llm.maxSqlFailures}): ${output.error}\n${output.hint ? `${output.hint}\nFix the SQL using only these names.` : "Fix the SQL. If the error is about a column or table, call describe_schema."}`,
+        ),
       };
     },
   });
+};

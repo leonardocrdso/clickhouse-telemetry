@@ -1,10 +1,6 @@
-import {
-  convertToModelMessages,
-  stepCountIs,
-  streamText,
-  type UIMessage,
-} from "ai";
+import { stepCountIs, streamText, type UIMessage } from "ai";
 import { config } from "../../../config.ts";
+import { toModelMessages } from "../../../lib/agent/model-messages.ts";
 import { finishedWithSuggestions } from "../../../lib/agent/stop-conditions.ts";
 import { recentClicks } from "../../../lib/agent/ui-context.ts";
 import { getModel } from "../../../lib/llm.ts";
@@ -47,7 +43,7 @@ export async function POST(req: Request) {
     // the model picked in the composer goes first; the rest of config.ts stays as fallback
     ...getModel(withPreferred(config.llm.models, model)),
     system: getSystemPrompt(locale, clicks),
-    messages: await convertToModelMessages(messages, { tools }),
+    messages: await toModelMessages(messages, tools),
     tools,
     temperature: config.llm.temperature,
     // the agent loop: a SQL error goes back to the model, which fixes it and retries

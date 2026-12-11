@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useReveal } from "@/components/people/use-people";
 import { SqlDetails } from "./sql-details";
 import { StatsFooter } from "./stats-footer";
 import type { QueryStats } from "./types";
@@ -21,7 +22,6 @@ type ToolCardProps = {
   children: ReactNode;
 };
 
-// Shared frame for every generative UI card: title, content and ClickHouse footer
 export const ToolCard = ({
   title,
   badge,
@@ -29,21 +29,24 @@ export const ToolCard = ({
   sql,
   params,
   children,
-}: ToolCardProps) => (
-  <Card className="my-3 w-full gap-3 py-4">
-    <CardHeader className="flex flex-row items-center justify-between gap-2 px-4">
-      <CardTitle className="text-base">{title}</CardTitle>
-      {badge && <Badge variant="secondary">{badge}</Badge>}
-    </CardHeader>
-    <CardContent className="px-4">{children}</CardContent>
-    {(stats || sql) && (
-      <CardFooter className="flex flex-col items-start gap-2 px-4">
-        {stats && <StatsFooter stats={stats} />}
-        {sql && <SqlDetails sql={sql} params={params} />}
-      </CardFooter>
-    )}
-  </Card>
-);
+}: ToolCardProps) => {
+  const reveal = useReveal();
+  return (
+    <Card className="my-3 w-full gap-3 py-4">
+      <CardHeader className="flex flex-row items-center justify-between gap-2 px-4">
+        <CardTitle className="text-base">{reveal(title)}</CardTitle>
+        {badge && <Badge variant="secondary">{badge}</Badge>}
+      </CardHeader>
+      <CardContent className="px-4">{children}</CardContent>
+      {(stats || sql) && (
+        <CardFooter className="flex flex-col items-start gap-2 px-4">
+          {stats && <StatsFooter stats={stats} />}
+          {sql && <SqlDetails sql={sql} params={params} />}
+        </CardFooter>
+      )}
+    </Card>
+  );
+};
 
 export const ToolLoading = ({ label }: { label: string }) => (
   <Card className="my-3 w-full py-4">

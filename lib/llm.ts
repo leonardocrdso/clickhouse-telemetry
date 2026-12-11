@@ -1,20 +1,12 @@
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { config } from "../config.ts";
 import { getEnv } from "./env.ts";
 
-let openrouter: ReturnType<typeof createOpenRouter> | undefined;
+let anthropic: ReturnType<typeof createAnthropic> | undefined;
 
-// created on the first request, so importing this file never reads .env
-const getOpenRouter = () =>
-  (openrouter ??= createOpenRouter({
-    apiKey: getEnv().OPENROUTER_API_KEY,
-    headers: { "X-Title": config.llm.appTitle },
-  }));
+const getAnthropic = () =>
+  (anthropic ??= createAnthropic({ apiKey: getEnv().ANTHROPIC_API_KEY }));
 
-// Main model + automatic OpenRouter fallback (if one goes down or hits a rate limit)
 export const getModel = (models: string[] = config.llm.models) => ({
-  model: getOpenRouter().chat(models[0]),
-  providerOptions: {
-    openrouter: { models, provider: config.llm.provider },
-  },
+  model: getAnthropic()(models[0] ?? config.llm.models[0]),
 });

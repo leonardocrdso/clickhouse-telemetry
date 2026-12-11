@@ -1,17 +1,19 @@
 import { z } from "zod";
+import { forModel } from "../privacy/for-model.ts";
 import { filtersSchema } from "../queries/filters.ts";
 
 // Drill-downs the user opened by clicking (no LLM involved), sent with the next message.
 // It comes from the browser, so it is validated and trimmed like any other input.
 
 // long labels are trimmed, not rejected (they are built from chart titles and values)
-const text = (max: number) => z.string().transform((s) => s.slice(0, max));
+const text = (max: number) =>
+  z.string().transform((s) => forModel(s).slice(0, max));
 
 export const uiContextEntry = z.object({
   messageId: z.string().max(100),
   label: text(200),
   filters: filtersSchema.optional().catch(undefined),
-  games: z.array(text(200)).max(5).default([]),
+  people: z.array(text(200)).max(5).default([]),
 });
 
 export type UiContextEntry = z.infer<typeof uiContextEntry>;
@@ -28,5 +30,5 @@ export const recentClicks = (
     const parsed = uiContextEntry.safeParse(item);
     if (!parsed.success || !messageIds.has(parsed.data.messageId)) return [];
     const { messageId: _, ...entry } = parsed.data;
-    return [entry];
+    return [forModel(entry)];
   });

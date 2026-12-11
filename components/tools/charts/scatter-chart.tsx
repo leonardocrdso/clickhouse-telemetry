@@ -32,13 +32,18 @@ const PointTooltip = ({
   if (!active || !point) return null;
   return (
     <div className="bg-background rounded-md border px-3 py-2 text-xs shadow-md">
-      <p className="font-medium">{point.name}</p>
+      <p className="font-medium">{point.label}</p>
       <p>
-        {t.fields[output.x]}: {fmt.number(point.x)}
+        {t.metrics[output.x]}: {fmt.number(point.x)}
       </p>
       <p>
-        {t.fields[output.y]}: {fmt.number(point.y)}
+        {t.metrics[output.y]}: {fmt.number(point.y)}
       </p>
+      {output.variant === "bubble" && (
+        <p>
+          {t.metrics[output.size]}: {fmt.number(point.size)}
+        </p>
+      )}
     </div>
   );
 };
@@ -46,12 +51,12 @@ const PointTooltip = ({
 export const ScatterChart = ({ output }: { output: ScatterOutput }) => {
   const drilldown = useDrilldown();
   const { t, fmt } = useI18n();
-  const config = { points: { label: t.metrics.games, color: chartColor(1) } };
+  const config = { points: { label: t.card.people, color: chartColor(1) } };
 
   return (
     <ToolCard
       title={output.title}
-      badge={`${output.variant} · ${output.rows.length} ${t.card.games}`}
+      badge={`${output.variant} · ${output.rows.length} ${t.card.people}`}
       stats={output.stats}
       sql={output.sql}
       params={output.params}
@@ -62,10 +67,10 @@ export const ScatterChart = ({ output }: { output: ScatterOutput }) => {
           <XAxis
             type="number"
             dataKey="x"
-            name={t.fields[output.x]}
+            name={t.metrics[output.x]}
             tickFormatter={fmt.compact}
             label={{
-              value: t.fields[output.x],
+              value: t.metrics[output.x],
               position: "insideBottom",
               offset: -4,
             }}
@@ -73,15 +78,14 @@ export const ScatterChart = ({ output }: { output: ScatterOutput }) => {
           <YAxis
             type="number"
             dataKey="y"
-            name={t.fields[output.y]}
+            name={t.metrics[output.y]}
             tickFormatter={fmt.compact}
             label={{
-              value: t.fields[output.y],
+              value: t.metrics[output.y],
               angle: -90,
               position: "insideLeft",
             }}
           />
-          {/* bubble: the point size becomes a third metric */}
           <ZAxis
             type="number"
             dataKey="size"
@@ -95,7 +99,7 @@ export const ScatterChart = ({ output }: { output: ScatterOutput }) => {
             className="cursor-pointer"
             onClick={(entry) => {
               const point = entry.payload as Point;
-              drilldown.open(point.name, { kind: "game", appId: point.app_id });
+              drilldown.open(point.label, { kind: "user", user: point.label });
             }}
           />
         </RechartsScatter>

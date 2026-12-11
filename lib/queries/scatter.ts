@@ -1,53 +1,50 @@
 import { config } from "../../config.ts";
 import { runQuery } from "../clickhouse/run-query.ts";
-import { GAME_FIELDS, type GameField } from "./catalog.ts";
+import { METRICS, type Metric } from "./catalog.ts";
 import { buildWhere, type Filters } from "./filters.ts";
 
+export type ScatterMetric = Exclude<Metric, "users">;
+
 export type ScatterRow = {
-  app_id: number;
-  name: string;
+  label: string;
   x: number;
   y: number;
   size: number;
 };
 
 type ScatterInput = {
-  x: GameField;
-  y: GameField;
-  size?: GameField;
+  x: ScatterMetric;
+  y: ScatterMetric;
+  size?: ScatterMetric;
   filters?: Filters;
   signal?: AbortSignal;
 };
 
-// One point per game. The browser cannot handle 120k points,
-// so sampling happens IN THE DATABASE (deterministic, by app_id hash)
 export const compareScatter = ({
   x,
   y,
-  size = "reviews",
+  size = "tokens",
   filters,
   signal,
 }: ScatterInput) => {
-  const { where, params } = buildWhere(filters, [
-    GAME_FIELDS[x].where,
-    GAME_FIELDS[y].where,
-  ]);
+  const { where, params } = buildWhere(filters);
 
   const sql = `
 SELECT
-  app_id,
-  name,
-  ${GAME_FIELDS[x].sql} AS x,
-  ${GAME_FIELDS[y].sql} AS y,
-  ${GAME_FIELDS[size].sql} AS size
-FROM games
+  user_email AS label,
+  ${METRICS[x].sql} AS x,
+  ${METRICS[y].sql} AS y,
+  ${METRICS[size].sql} AS size
+FROM metrics_daily
 ${where}
-ORDER BY cityHash64(app_id)
-LIMIT {sample:UInt32}`;
+GROUP BY label
+HAVING x > 0 OR y > 0
+ORDER BY y DESC, label
+LIMIT {limit:UInt16}`;
 
   return runQuery<ScatterRow>({
     sql,
-    params: { ...params, sample: config.queries.scatterSampleSize },
+    params: { ...params, limit: config.queries.maxUsers },
     signal,
   });
 };

@@ -1,20 +1,26 @@
 import assert from "node:assert/strict";
-import { after, describe, it } from "node:test";
-import { getAgentClient } from "../lib/clickhouse/client.ts";
-import type { RankOutput, TrendOutput } from "../lib/tools/outputs.ts";
+import { after, before, describe, it } from "node:test";
+import { getClient } from "../lib/clickhouse/client.ts";
+import { aliasFor, loadPeople } from "../lib/privacy/aliases.ts";
 import {
   compareScatterInput,
   compareScatterTool,
 } from "../lib/tools/compare-scatter.ts";
+import type {
+  RankOutput,
+  ScatterOutput,
+  SeatReviewOutput,
+  TrendOutput,
+  UserProfileOutput,
+} from "../lib/tools/outputs.ts";
 import { rankByInput, rankByTool } from "../lib/tools/rank-by.ts";
-import { searchGamesTool } from "../lib/tools/search-games.ts";
-import { showGameInput, showGameTool } from "../lib/tools/show-game.ts";
+import { seatReviewInput, seatReviewTool } from "../lib/tools/seat-review.ts";
+import { showUserInput, showUserTool } from "../lib/tools/show-user.ts";
 import {
   trendOverTimeInput,
   trendOverTimeTool,
 } from "../lib/tools/trend-over-time.ts";
 
-// Tools are tested directly, without an LLM: deterministic and fast
 type AnyTool = { execute?: Function; toModelOutput?: Function };
 const options = { toolCallId: "test", messages: [], abortSignal: undefined };
 
@@ -27,202 +33,154 @@ const modelOutput = (tool: AnyTool, input: unknown, output: unknown) =>
     value: Record<string, unknown>;
   };
 
-describe("Generative UI tools (no LLM)", () => {
-  after(() => getAgentClient().close());
+describe("Telemetry tools (no LLM, read-only DB)", () => {
+  after(() => getClient().close());
 
-  describe("zod validation", () => {
-    it("rejects a metric that does not exist", () => {
-      const parsed = rankByInput.safeParse({
+  let topEmail = "";
+  let topAlias = "";
+  before(async () => {
+    const top = await run<RankOutput>(
+      rankByTool,
+      rankByInput.parse({
         title: "x",
-        dimension: "genre",
-        metric: "profit",
-      });
-      assert.equal(parsed.success, false);
+        dimension: "user",
+        metric: "active_hours",
+        limit: 1,
+      }),
+    );
+    topEmail = top.rows[0]!.label;
+    topAlias = aliasFor(topEmail);
+  });
+
+  it("rank_by: users by hours, asc and desc, UI gets e-mails", async () => {
+    const input = rankByInput.parse({
+      title: "Top",
+      dimension: "user",
+      metric: "active_hours",
+      limit: 8,
     });
+    const output = await run<RankOutput>(rankByTool, input);
+    assert.equal(output.rows.length, 8);
+    assert.equal(output.variant, "bar");
+    assert.equal(output.metricLabel, "Active hours");
+    assert.ok(output.rows[0]!.label.includes("@"));
 
-    // presentation details are fixed, not rejected: a validation error used to reach the
-    // chat as a raw error dump and throw away a good answer
-    it("clamps a pie with too many slices instead of rejecting it", async () => {
-      const input = rankByInput.parse({
+    const asc = await run<RankOutput>(rankByTool, { ...input, order: "asc" });
+    assert.ok(asc.rows[0]!.value <= output.rows[0]!.value);
+  });
+
+  it("rank_by: a pie is clamped instead of rejected", async () => {
+    const output = await run<RankOutput>(
+      rankByTool,
+      rankByInput.parse({
         title: "x",
-        dimension: "genre",
-        metric: "games",
+        dimension: "user",
+        metric: "cost_usd",
         variant: "pie",
         limit: 20,
-      });
-      const output = await run<RankOutput>(rankByTool, input);
-      assert.equal(output.variant, "pie");
-      assert.ok(output.rows.length <= 6);
-    });
+      }),
+    );
+    assert.equal(output.variant, "pie");
+    assert.ok(output.rows.length <= 6);
+  });
 
-    it("draws stacked-area without seriesBy as area; still rejects a scatter with equal axes", async () => {
-      const input = trendOverTimeInput.parse({
+  it("rank_by: a user alias filter is resolved to the e-mail", async () => {
+    const output = await run<RankOutput>(
+      rankByTool,
+      rankByInput.parse({
         title: "x",
-        metric: "games",
+        dimension: "model",
+        metric: "cost_usd",
+        filters: { user: topAlias, days: 90 },
+      }),
+    );
+    assert.equal(output.filters.user, topAlias);
+    assert.equal(output.params.user, topEmail);
+  });
+
+  it("trend_over_time: weekly series by seat type; stacked-area without series is area", async () => {
+    const output = await run<TrendOutput>(
+      trendOverTimeTool,
+      trendOverTimeInput.parse({
+        title: "t",
+        metric: "active_hours",
+        grain: "week",
+        seriesBy: "seat_type",
         variant: "stacked-area",
-        filters: { yearFrom: 2020 },
-      });
-      const output = await run<TrendOutput>(trendOverTimeTool, input);
-      assert.equal(output.variant, "area");
-      assert.equal(
-        compareScatterInput.safeParse({ title: "x", x: "price", y: "price" })
-          .success,
-        false,
-      );
-    });
+        filters: { days: 60 },
+      }),
+    );
+    assert.ok(output.rows.length > 0);
+    assert.ok(output.series.length >= 1);
+    assert.equal(output.variant, "stacked-area");
 
-    it("applies defaults (variant, limit)", () => {
-      const parsed = rankByInput.parse({
-        title: "x",
-        dimension: "tag",
-        metric: "owners",
-      });
-      assert.equal(parsed.variant, "bar");
-      assert.equal(parsed.limit, 10);
-    });
+    const plain = await run<TrendOutput>(
+      trendOverTimeTool,
+      trendOverTimeInput.parse({
+        title: "t",
+        metric: "cost_usd",
+        variant: "stacked-area",
+      }),
+    );
+    assert.equal(plain.variant, "area");
+    assert.deepEqual(plain.series, ["total"]);
   });
 
-  describe("execute: the UI gets every row", () => {
-    it("rank_by", async () => {
-      const input = rankByInput.parse({
-        title: "Genres",
-        dimension: "genre",
-        metric: "games",
-        limit: 8,
-      });
-      const output = await run<{
-        rows: unknown[];
-        variant: string;
-        metricLabel: string;
-        sql: string;
-      }>(rankByTool, input);
-
-      assert.equal(output.rows.length, 8);
-      assert.equal(output.variant, "bar");
-      assert.equal(output.metricLabel, "Games");
-      assert.ok(output.sql.includes("arrayJoin(genres)"));
+  it("compare_scatter: one point per person", async () => {
+    const input = compareScatterInput.parse({
+      title: "s",
+      x: "active_hours",
+      y: "cost_usd",
     });
-
-    it("trend_over_time and compare_scatter", async () => {
-      const trend = await run<{ rows: unknown[]; series: string[] }>(
-        trendOverTimeTool,
-        trendOverTimeInput.parse({
-          title: "t",
-          metric: "games",
-          filters: { yearFrom: 2018, yearTo: 2020 },
-        }),
-      );
-      assert.deepEqual(trend.series, ["total"]);
-      assert.equal(trend.rows.length, 3);
-
-      const scatter = await run<{ rows: unknown[]; xLabel: string }>(
-        compareScatterTool,
-        compareScatterInput.parse({ title: "s", x: "price", y: "rating" }),
-      );
-      assert.ok(scatter.rows.length > 100);
-      assert.equal(scatter.xLabel, "Price (US$)");
-    });
+    const output = await run<ScatterOutput>(compareScatterTool, input);
+    assert.ok(output.rows.length > 5);
+    assert.equal(output.xLabel, "Active hours");
+    const summary = modelOutput(compareScatterTool, input, output);
+    assert.equal((summary.value.sample as unknown[]).length, 0);
+    assert.equal(typeof summary.value.avgX, "number");
   });
 
-  describe("toModelOutput: the model only gets a summary", () => {
-    it("rank_by sends a small sample, without the full rows", async () => {
-      const input = rankByInput.parse({
-        title: "Games",
-        dimension: "game",
-        metric: "reviews",
-        limit: 25,
-      });
-      const output = await run<{ rows: unknown[] }>(rankByTool, input);
-      const summary = modelOutput(rankByTool, input, output);
-
-      assert.equal(output.rows.length, 25);
-      assert.equal(summary.type, "json");
-      assert.equal(summary.value.totalRows, 25);
-      assert.equal((summary.value.sample as unknown[]).length, 5);
-      assert.ok(!("rows" in summary.value), "full rows do not go to the model");
-    });
-
-    it("compare_scatter sends no points, only averages", async () => {
-      const input = compareScatterInput.parse({
-        title: "s",
-        x: "price",
-        y: "rating",
-      });
-      const output = await run<{ rows: unknown[] }>(compareScatterTool, input);
-      const summary = modelOutput(compareScatterTool, input, output);
-
-      assert.equal((summary.value.sample as unknown[]).length, 0);
-      assert.equal(typeof summary.value.avgX, "number");
-      assert.ok(JSON.stringify(summary).length < 1000, "summary must be small");
-    });
-
-    it("search_games sends only 5 games with essential fields", async () => {
-      const input = { title: "search", sortBy: "reviews" as const, limit: 12 };
-      const output = await run<{ rows: unknown[] }>(searchGamesTool, input);
-      const summary = modelOutput(searchGamesTool, input, output);
-
-      assert.equal(output.rows.length, 12);
-      assert.equal((summary.value.games as unknown[]).length, 5);
-      assert.deepEqual(
-        Object.keys((summary.value.games as object[])[0]).sort(),
-        ["name", "price", "rating", "release_year"],
-      );
-    });
+  it("show_user: profile for an alias; the model sees no e-mail", async () => {
+    const input = showUserInput.parse({ title: "p", user: topAlias });
+    const output = await run<UserProfileOutput>(showUserTool, input);
+    assert.equal(output.userEmail, topEmail);
+    assert.ok(["premium", "standard", "unknown"].includes(output.seatType));
+    assert.ok(output.hoursByDay.length > 0);
+    const json = JSON.stringify(modelOutput(showUserTool, input, output));
+    assert.doesNotMatch(json, /@/);
+    assert.ok(json.includes(topAlias));
   });
 
-  describe("show_game: a question about ONE game shows only its card", () => {
-    it("requires name or sortBy", () => {
-      assert.equal(showGameInput.safeParse({ title: "x" }).success, false);
-      assert.equal(
-        showGameInput.safeParse({ title: "x", name: "Terraria" }).success,
-        true,
-      );
-    });
+  it("seat_review: classified rows and a sanitized summary", async () => {
+    const input = seatReviewInput.parse({ title: "r" });
+    const output = await run<SeatReviewOutput>(seatReviewTool, input);
+    const people = await loadPeople();
+    assert.ok(output.rows.length >= people.all.length * 0.9);
+    assert.ok(output.rows.every((row) => row.class && row.seatType));
+    const summary = modelOutput(seatReviewTool, input, output);
+    assert.doesNotMatch(JSON.stringify(summary), /@/);
+  });
 
-    it("by name (case-insensitive), preferring the exact match", async () => {
-      const output = await run<{ game: { name: string; est_revenue: number } }>(
-        showGameTool,
-        { title: "t", name: "terraria" },
-      );
-      assert.equal(output.game.name, "Terraria");
-      assert.ok(
-        output.game.est_revenue > 0,
-        "a paid game has estimated revenue",
-      );
+  it("every model output is free of e-mails for real data", async () => {
+    const rank = rankByInput.parse({
+      title: "x",
+      dimension: "user",
+      metric: "cost_usd",
     });
-
-    it("without a name: the top game for the criterion (highest estimated revenue)", async () => {
-      const output = await run<{ game: { name: string; est_revenue: number } }>(
-        showGameTool,
-        { title: "t", sortBy: "revenue" },
-      );
-      const top = await run<{ rows: { value: number }[] }>(
-        rankByTool,
-        rankByInput.parse({
-          title: "t",
-          dimension: "game",
-          metric: "revenue",
-          limit: 2,
-        }),
-      );
-      assert.ok(
-        output.game.est_revenue > 1e9,
-        "the estimated leader is above US$ 1B",
-      );
-      assert.ok(top.rows[0].value >= top.rows[1].value);
+    const rankResult = await run<RankOutput>(rankByTool, rank);
+    assert.doesNotMatch(
+      JSON.stringify(modelOutput(rankByTool, rank, rankResult)),
+      /@/,
+    );
+    const trend = trendOverTimeInput.parse({
+      title: "x",
+      metric: "cost_usd",
+      seriesBy: "user",
     });
-
-    it("estimated revenue does not tie like SteamSpy owner ranges", async () => {
-      const top = await run<{ rows: { value: number }[] }>(
-        rankByTool,
-        rankByInput.parse({
-          title: "t",
-          dimension: "game",
-          metric: "revenue",
-          limit: 10,
-        }),
-      );
-      assert.equal(new Set(top.rows.map((row) => row.value)).size, 10);
-    });
+    const trendResult = await run<TrendOutput>(trendOverTimeTool, trend);
+    assert.doesNotMatch(
+      JSON.stringify(modelOutput(trendOverTimeTool, trend, trendResult)),
+      /@/,
+    );
   });
 });

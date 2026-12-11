@@ -24,31 +24,16 @@ import { useDrilldown } from "../drilldown/use-drilldown";
 import { chartColor, shortLabel } from "../format";
 import { ToolCard } from "../tool-card";
 import { TreemapChart } from "./treemap";
-import type { Filters, RankOutput } from "../types";
+import { requestFor } from "../sql/chart-spec";
+import type { RankOutput } from "../types";
 
 type Row = RankOutput["rows"][number];
-
-// clicked bar -> equivalent filter to fetch that group's games
-const toFilters = (
-  dimension: RankOutput["dimension"],
-  label: string,
-  base: Filters,
-): Filters => {
-  if (dimension === "year")
-    return { ...base, yearFrom: Number(label), yearTo: Number(label) };
-  // "Windows" | "Mac" | "Linux" -> platform filter (Bool column)
-  if (dimension === "platform")
-    return { ...base, platform: label.toLowerCase() as Filters["platform"] };
-  return { ...base, [dimension]: label };
-};
 
 export const RankChart = ({ output }: { output: RankOutput }) => {
   const drilldown = useDrilldown();
   const { t, fmt } = useI18n();
   const rows = output.rows.map((row, i) => ({ ...row, fill: chartColor(i) }));
   const isHorizontal = output.variant === "horizontal-bar";
-  // shadcn's legend and tooltip look up each item's name in the config:
-  // in a pie, each slice (label) needs its own entry
   const config: ChartConfig = {
     value: { label: t.metrics[output.metric], color: chartColor(0) },
     ...Object.fromEntries(
@@ -58,14 +43,13 @@ export const RankChart = ({ output }: { output: RankOutput }) => {
 
   const onSelect = (row: Row | undefined) => {
     if (!row) return;
-    // game bar -> game detail; group bar (genre, tag...) -> that group's games
-    if (output.dimension === "game" && row.app_id)
-      return drilldown.open(row.label, { kind: "game", appId: row.app_id });
-    const filters = toFilters(output.dimension, row.label, output.filters);
-    drilldown.open(
-      `${t.card.topGames} · ${t.dimensions[output.dimension]}: ${row.label}`,
-      { kind: "games", filters },
-    );
+    const request = requestFor(output.dimension, row.label, output.filters);
+    const label =
+      output.dimension === "user"
+        ? row.label
+        : `${t.card.people} · ${t.dimensions[output.dimension]}: ${row.label}`;
+    if (request) drilldown.open(label, request);
+    else drilldown.unavailable(label);
   };
 
   return (
@@ -101,9 +85,6 @@ export const RankChart = ({ output }: { output: RankOutput }) => {
               <ChartLegend content={<ChartLegendContent nameKey="label" />} />
             </PieChart>
           ) : (
-            // vertical bars: clicking anywhere in the column selects the item.
-            // horizontal bars: Recharts doesn't report the item on chart click,
-            // so the click goes on the bar itself (<Bar> onClick)
             <BarChart
               data={rows}
               layout={isHorizontal ? "vertical" : "horizontal"}
@@ -158,8 +139,8 @@ export const RankChart = ({ output }: { output: RankOutput }) => {
         </ChartContainer>
       )}
       <p className="text-muted-foreground mt-1 text-xs">
-        {output.dimension === "game"
-          ? t.card.clickBarGame
+        {output.dimension === "user"
+          ? t.card.clickBarUser
           : output.variant === "pie" || output.variant === "treemap"
             ? t.card.clickSlice
             : t.card.clickBar}

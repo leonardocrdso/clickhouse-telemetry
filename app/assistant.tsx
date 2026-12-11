@@ -26,15 +26,12 @@ import {
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
 
-// keeps the latest value without recreating the chat runtime on every language change
 const useLatest = <T,>(value: T) => {
   const ref = useRef(value);
   ref.current = value;
   return ref;
 };
 
-// The browser's own speech-to-text (Chrome, Edge, Safari), in the selected language.
-// Firefox doesn't have the API, so the mic button is hidden.
 const useDictationAdapter = (language: string) => {
   const languageRef = useLatest(language);
   return useMemo<DictationAdapter | undefined>(
@@ -58,16 +55,13 @@ export const Assistant = () => {
   const localeRef = useLatest(locale);
   const dictation = useDictationAdapter(t.meta.speech);
 
-  // every message carries the current locale: the model answers and titles charts in it
   const transport = useMemo(
     () =>
       new AssistantChatTransport({
         api: "/api/chat",
-        // the clicks (drill-downs) travel with the next message: follow-ups know what is on screen
         body: () => ({
           locale: localeRef.current,
           uiContext: useUiContext.getState().entries,
-          // the model picked in the composer (the server validates it against config.ts)
           model: useModelChoice.getState().model,
         }),
       }),
@@ -88,7 +82,7 @@ export const Assistant = () => {
             <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4">
               <SidebarTrigger />
               <Separator orientation="vertical" className="mr-2 h-4" />
-              <h1 className="text-sm font-medium">🎮 {t.header.title}</h1>
+              <h1 className="text-sm font-medium">{t.header.title}</h1>
               <div className="ml-auto flex items-center gap-1">
                 <LanguageSelect />
                 <ThemeToggle />

@@ -1,6 +1,7 @@
 "use client";
 
 import { CodeIcon } from "lucide-react";
+import { useReveal } from "@/components/people/use-people";
 import { useI18n } from "@/components/i18n/locale-provider";
 
 type SqlDetailsProps = {
@@ -8,9 +9,9 @@ type SqlDetailsProps = {
   params?: Record<string, unknown>;
 };
 
-// "View SQL": shows the query that actually ran on ClickHouse
 export const SqlDetails = ({ sql, params }: SqlDetailsProps) => {
   const { t } = useI18n();
+  const reveal = useReveal();
   return (
     <details className="group text-xs">
       <summary className="text-muted-foreground hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 select-none">
@@ -19,11 +20,11 @@ export const SqlDetails = ({ sql, params }: SqlDetailsProps) => {
         <span className="hidden group-open:inline">{t.card.hideSql}</span>
       </summary>
       <pre className="bg-muted mt-2 max-h-72 overflow-auto rounded-md p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
-        {sql}
+        {reveal(sql)}
       </pre>
       {params && Object.keys(params).length > 0 && (
         <pre className="bg-muted mt-1 overflow-auto rounded-md p-3 font-mono text-[11px]">
-          {`-- ${t.card.params}\n${JSON.stringify(params, null, 2)}`}
+          {reveal(`-- ${t.card.params}\n${JSON.stringify(params, null, 2)}`)}
         </pre>
       )}
     </details>

@@ -1,47 +1,41 @@
-// Non-secret configuration. Secrets live in .env
-
 export const config = {
   llm: {
-    // free OpenRouter models with tool calling support
-    // the first one is the main model; the others are automatic fallbacks
-    // pick the order by running: npm run eval (Nov 2026: both Nemotron models scored 8/8;
-    // Gemma got rate limited and became the backup)
-    models: [
-      "nvidia/nemotron-3-ultra-550b-a55b:free",
-      "nvidia/nemotron-3.5-super-vl:free",
-      "google/gemma-4-31b-it:free",
-    ],
-    provider: {
-      sort: "throughput" as const,
-    },
+    models: ["claude-haiku-5-5"],
     temperature: 0,
-    // max steps of the agent loop (tool call -> answer -> tool call...)
     maxSteps: 8,
-    // how many run_query failures (LLM-written SQL) we tolerate per message
     maxSqlFailures: 3,
-    appTitle: "Steam Analyst - ClickHouse + Generative UI",
   },
 
   clickhouse: {
-    database: "steam",
-    agentUser: "steam_agent",
-    requestTimeoutMs: 30_000,
+    database: "telemetry",
+    requestTimeoutMs: 60_000,
+    maxExecutionTimeS: 30,
+    timeZone: "America/Sao_Paulo",
+  },
+
+  usage: {
+    defaultWindowDays: 30,
+    maxWindowDays: 395,
+    seatLookbackDays: 90,
+    lowUsageHours: 5,
+    premiumMinHours: 20,
+    premiumMinCostUsd: 100,
+  },
+
+  seats: {
+    premiumMonthlyUsd: null as number | null,
+    standardMonthlyUsd: null as number | null,
+  },
+
+  privacy: {
+    blockedKeys: ["workspace.host_paths", "error"],
   },
 
   queries: {
-    // games with few reviews skew rating averages
-    minReviewsForRating: 50,
-    // outliers: joke prices (US$ 999), achievement spam, impossible playtimes
-    // are kept out of averages, axes and sorting
-    maxPrice: 200,
-    maxAchievements: 1000,
-    maxPlaytimeHours: 500,
     maxRankItems: 25,
     maxPieSlices: 6,
     maxTrendSeries: 6,
-    // the browser doesn't need 120k points: we sample in the database
-    scatterSampleSize: 2000,
-    maxGames: 24,
+    maxUsers: 200,
   },
 
   // official ClickHouse MCP over stdio
@@ -49,12 +43,5 @@ export const config = {
   mcp: {
     command: "uvx",
     args: ["mcp-clickhouse"],
-  },
-
-  dataset: {
-    // https://www.kaggle.com/datasets/fronkongames/steam-games-dataset
-    jsonPath: "data/games.json",
-    // games per INSERT during ingestion
-    batchSize: 5000,
   },
 };

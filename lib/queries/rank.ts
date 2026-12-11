@@ -1,50 +1,42 @@
 import { config } from "../../config.ts";
 import { runQuery } from "../clickhouse/run-query.ts";
-import {
-  DIMENSIONS,
-  METRICS,
-  isAverage,
-  type Dimension,
-  type Metric,
-} from "./catalog.ts";
+import { DIMENSIONS, METRICS, type Dimension, type Metric } from "./catalog.ts";
 import { buildWhere, type Filters } from "./filters.ts";
 
-// app_id only comes when the dimension is "game" (so a click opens the game detail)
-export type RankRow = { label: string; value: number; app_id?: number };
+export type RankRow = { label: string; value: number };
+
+export type RankOrder = "desc" | "asc";
 
 type RankInput = {
   dimension: Dimension;
   metric: Metric;
   limit?: number;
+  order?: RankOrder;
   filters?: Filters;
   signal?: AbortSignal;
 };
 
-// Top N of a dimension (genre, tag, publisher...) by a metric
 export const rankBy = ({
   dimension,
   metric,
   limit = 10,
+  order = "desc",
   filters,
   signal,
 }: RankInput) => {
   const { where, params } = buildWhere(filters);
-  // averages over groups with few games distort the ranking
-  const minGroup =
-    isAverage(metric) && dimension !== "game" ? "AND count() >= 20" : "";
-
-  // a ranking of games carries the app_id: clicking the bar opens the game detail
-  const appId = dimension === "game" ? ", any(app_id) AS app_id" : "";
+  const direction = order === "asc" ? "ASC" : "DESC";
 
   const sql = `
 SELECT
   ${DIMENSIONS[dimension].sql} AS label,
-  ${METRICS[metric].sql} AS value${appId}
-FROM games
+  ${METRICS[metric].sql} AS value
+FROM metrics_daily
+${DIMENSIONS[dimension].join}
 ${where}
 GROUP BY label
-HAVING label != '' AND value IS NOT NULL ${minGroup}
-ORDER BY value DESC
+HAVING label != ''
+ORDER BY value ${direction}, label
 LIMIT {limit:UInt8}`;
 
   return runQuery<RankRow>({

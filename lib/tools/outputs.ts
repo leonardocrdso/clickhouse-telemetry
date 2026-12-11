@@ -1,18 +1,18 @@
-// Contract between the tools (server) and the generative UI components (browser):
-// what each tool returns from execute is exactly what the component receives.
-import type { QueryResult } from "../clickhouse/run-query.ts";
-import type { Dimension, GameField, Metric } from "../queries/catalog.ts";
+import type { QueryResult, QueryStats } from "../clickhouse/run-query.ts";
+import type { Dimension, Metric } from "../queries/catalog.ts";
 import type { Filters } from "../queries/filters.ts";
-import type { GameDetail, GameSummary } from "../queries/games.ts";
-import type { RankRow } from "../queries/rank.ts";
-import type { ScatterRow } from "../queries/scatter.ts";
-import type { TrendPoint } from "../queries/trend.ts";
+import type { RankOrder, RankRow } from "../queries/rank.ts";
+import type { ScatterMetric, ScatterRow } from "../queries/scatter.ts";
+import type { Grain, TrendPoint } from "../queries/trend.ts";
+import type { SeatSavings } from "../seats.ts";
+import type { SeatReviewRow, UserProfile } from "../queries/users.ts";
 
 export type RankOutput = QueryResult<RankRow> & {
   title: string;
   variant: "bar" | "horizontal-bar" | "pie" | "treemap";
   dimension: Dimension;
   metric: Metric;
+  order: RankOrder;
   dimensionLabel: string;
   metricLabel: string;
   filters: Filters;
@@ -22,7 +22,8 @@ export type TrendOutput = QueryResult<TrendPoint> & {
   series: string[];
   title: string;
   variant: "line" | "area" | "stacked-area";
-  seriesBy?: Exclude<Dimension, "year" | "game">;
+  grain: Grain;
+  seriesBy?: Dimension;
   metric: Metric;
   seriesLabel?: string;
   metricLabel: string;
@@ -32,17 +33,22 @@ export type TrendOutput = QueryResult<TrendPoint> & {
 export type ScatterOutput = QueryResult<ScatterRow> & {
   title: string;
   variant: "scatter" | "bubble";
-  x: GameField;
-  y: GameField;
-  size: GameField;
+  x: ScatterMetric;
+  y: ScatterMetric;
+  size: ScatterMetric;
   xLabel: string;
   yLabel: string;
   sizeLabel: string;
+  filters: Filters;
 };
 
-export type SearchOutput = QueryResult<GameSummary> & { title: string };
+export type UserProfileOutput = UserProfile & { title: string };
 
-export type GameShowcaseOutput = QueryResult<GameDetail> & {
+export type SeatReviewOutput = {
   title: string;
-  game: GameDetail | null;
+  days: number;
+  rows: SeatReviewRow[];
+  savings: SeatSavings;
+  stats: QueryStats;
+  sql: string;
 };

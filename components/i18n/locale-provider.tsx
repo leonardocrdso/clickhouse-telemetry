@@ -21,7 +21,6 @@ const STORAGE_KEY = "locale";
 const useLocaleState = () => {
   const [locale, setLocaleState] = useState<Locale>(defaultLocale);
 
-  // the saved choice is only read in the browser, after hydration (the server always renders pt-BR)
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -54,12 +53,11 @@ export const LocaleProvider = ({ children }: { children: ReactNode }) => {
   const state = useLocaleState();
   const value = useMemo(() => {
     const t = getMessages(state.locale);
-    return { ...state, t, fmt: createFormatters(t.meta.intl, t.game.free) };
+    return { ...state, t, fmt: createFormatters(t.meta.intl) };
   }, [state]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 };
 
-// { locale, setLocale, t (texts), fmt (numbers/currency in the language's format) }
 export const useI18n = () => {
   const context = useContext(I18nContext);
   if (!context)

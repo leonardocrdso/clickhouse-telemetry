@@ -1,110 +1,68 @@
-// Closed vocabulary for the queries. The LLM picks keys from these maps;
-// only the SQL fragments defined here go into the query (no SQL from the model).
 import { config } from "../../config.ts";
 
-const {
-  minReviewsForRating: minReviews,
-  maxPrice,
-  maxAchievements,
-  maxPlaytimeHours,
-} = config.queries;
+export const ACTIVE_METRIC = "claude_code.active_time.total";
+export const PROMPT_METRIC = "lad_code.prompt.count";
+export const USED_AI = `metric_name IN ('${ACTIVE_METRIC}', '${PROMPT_METRIC}') AND value > 0`;
+export const BRT_TODAY = `toDate(now(), '${config.clickhouse.timeZone}')`;
 
-// known and plausible price (0 without being free = not for sale; US$ 999 = joke game)
-const validPrice = `NOT is_free AND price > 0 AND price <= ${maxPrice}`;
-const validPlaytime = `playtime_hours > 0 AND playtime_hours <= ${maxPlaytimeHours}`;
+const sumOf = (metricName: string) =>
+  `sumIf(value, metric_name = '${metricName}')`;
 
 export const METRICS = {
-  games: { label: "Games", sql: "count()" },
-  owners: { label: "Estimated owners", sql: "sum(owners_mid)" },
-  // estimated revenue (Boxleiter): reviews × 30 × full price; free = 0
-  revenue: { label: "Estimated revenue (US$)", sql: "sum(est_revenue)" },
-  reviews: { label: "Reviews", sql: "sum(total_reviews)" },
-  // adjusted score: games with few reviews do not dominate the ranking
-  avg_rating: {
-    label: "Average adjusted rating (%)",
-    sql: `round(avgIf(score, total_reviews >= ${minReviews}) * 100, 1)`,
+  active_hours: {
+    label: "Active hours",
+    sql: `round(${sumOf(ACTIVE_METRIC)} / 3600, 1)`,
   },
-  avg_price: {
-    label: "Average price (US$)",
-    sql: `round(avgIf(price, ${validPrice}), 2)`,
+  cost_usd: {
+    label: "Estimated cost (US$)",
+    sql: `round(${sumOf("claude_code.cost.usage")}, 2)`,
   },
-  avg_playtime: {
-    label: "Average playtime (h)",
-    sql: `round(avgIf(playtime_hours, ${validPlaytime}), 1)`,
+  tokens: { label: "Tokens", sql: sumOf("claude_code.token.usage") },
+  sessions: { label: "Sessions", sql: sumOf("claude_code.session.count") },
+  lines_of_code: {
+    label: "Lines of code",
+    sql: sumOf("claude_code.lines_of_code.count"),
   },
-  peak_ccu: { label: "Peak concurrent players", sql: "sum(peak_ccu)" },
+  commits: { label: "Commits", sql: sumOf("claude_code.commit.count") },
+  pull_requests: {
+    label: "Pull requests",
+    sql: sumOf("claude_code.pull_request.count"),
+  },
+  active_days: {
+    label: "Active days",
+    sql: `uniqExactIf(day, ${USED_AI})`,
+  },
+  users: { label: "People", sql: `uniqExactIf(user_email, ${USED_AI})` },
 } as const;
+
+export const seatSubquery = (
+  lookbackDays: number = config.usage.seatLookbackDays,
+) => `
+SELECT
+  user_email,
+  argMaxIf(attributes['anthropic.seat_type'], ts, attributes['anthropic.seat_type'] != '') AS seat_type
+FROM metrics
+WHERE source = 'claude-code'
+  AND metric_name = '${ACTIVE_METRIC}'
+  AND ts >= now() - INTERVAL ${Math.trunc(lookbackDays)} DAY
+GROUP BY user_email
+HAVING seat_type IN ('premium', 'standard')`;
+
+export const SEAT_JOIN = `LEFT JOIN (${seatSubquery()}) AS seats USING (user_email)`;
+export const SEAT_TYPE_SQL = `if(seats.seat_type = '', 'unknown', seats.seat_type)`;
 
 export const DIMENSIONS = {
-  genre: { label: "Genre", sql: "arrayJoin(genres)" },
-  tag: { label: "Tag", sql: "arrayJoin(tags)" },
-  category: { label: "Category", sql: "arrayJoin(categories)" },
-  publisher: { label: "Publisher", sql: "arrayJoin(publishers)" },
-  developer: { label: "Developer", sql: "arrayJoin(developers)" },
-  year: { label: "Year", sql: "toString(release_year)" },
-  platform: { label: "Platform", sql: "arrayJoin(platforms)" },
-  game: { label: "Game", sql: "name" },
-} as const;
-
-// Numeric fields per game (scatter axes and search sorting)
-export const GAME_FIELDS = {
-  price: { label: "Price (US$)", sql: "price", where: validPrice },
-  rating: {
-    label: "Adjusted rating (%)",
-    sql: "round(score * 100, 1)",
-    where: `total_reviews >= ${minReviews}`,
-  },
-  owners: {
-    label: "Estimated owners",
-    sql: "owners_mid",
-    where: "owners_mid > 0",
-  },
-  revenue: {
-    label: "Estimated revenue (US$)",
-    sql: "est_revenue",
-    where: "est_revenue > 0",
-  },
-  reviews: {
-    label: "Reviews",
-    sql: "total_reviews",
-    where: "total_reviews > 0",
-  },
-  playtime: {
-    label: "Playtime (h)",
-    sql: "playtime_hours",
-    where: validPlaytime,
-  },
-  peak_ccu: {
-    label: "Peak players",
-    sql: "peak_ccu",
-    where: "peak_ccu > 0",
-  },
-  metacritic: {
-    label: "Metacritic",
-    sql: "metacritic_score",
-    where: "metacritic_score > 0",
-  },
-  achievements: {
-    label: "Achievements",
-    sql: "achievements",
-    where: `achievements > 0 AND achievements <= ${maxAchievements}`,
-  },
-  release_date: { label: "Release date", sql: "release_date", where: "1" },
+  user: { label: "Person", sql: "user_email", join: "" },
+  model: { label: "Model", sql: "model", join: "" },
+  source: { label: "Source", sql: "source", join: "" },
+  seat_type: { label: "Seat type", sql: SEAT_TYPE_SQL, join: SEAT_JOIN },
 } as const;
 
 export type Metric = keyof typeof METRICS;
 export type Dimension = keyof typeof DIMENSIONS;
-export type GameField = keyof typeof GAME_FIELDS;
 
 export const metricKeys = Object.keys(METRICS) as [Metric, ...Metric[]];
 export const dimensionKeys = Object.keys(DIMENSIONS) as [
   Dimension,
   ...Dimension[],
 ];
-export const gameFieldKeys = Object.keys(GAME_FIELDS) as [
-  GameField,
-  ...GameField[],
-];
-
-// average metrics get noisy in small groups
-export const isAverage = (metric: Metric) => metric.startsWith("avg_");
