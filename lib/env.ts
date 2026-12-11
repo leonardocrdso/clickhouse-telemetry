@@ -19,6 +19,13 @@ export const parseEnv = (source: Record<string, string | undefined>) => {
 
   const parsed = {
     ANTHROPIC_API_KEY: required("ANTHROPIC_API_KEY"),
+    ANTHROPIC_BASE_URL: read("ANTHROPIC_BASE_URL", () =>
+      env
+        .get("ANTHROPIC_BASE_URL")
+        .example("https://litellm.interno/v1")
+        .asUrlString()
+        ?.replace(/\/$/, ""),
+    ),
     CLICKHOUSE_URL: read("CLICKHOUSE_URL", () =>
       env
         .get("CLICKHOUSE_URL")

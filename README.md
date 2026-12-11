@@ -28,7 +28,8 @@ Variáveis do `.env` (só segredos; o resto fica em `config.ts`):
 
 | Variável | O que é |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | chave da API da Anthropic |
+| `ANTHROPIC_API_KEY` | chave virtual do LiteLLM (ou chave da API da Anthropic) |
+| `ANTHROPIC_BASE_URL` | URL do LiteLLM terminando em `/v1`; vazia usa a API da Anthropic direto |
 | `CLICKHOUSE_URL` | URL HTTP do ClickHouse de telemetria, ex.: `http://clickhouse.interno:8123` |
 | `CLICKHOUSE_USER` | usuário com leitura no banco `telemetry` |
 | `CLICKHOUSE_PASSWORD` | senha desse usuário |

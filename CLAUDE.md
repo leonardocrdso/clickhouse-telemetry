@@ -31,7 +31,7 @@ node --env-file .env --test --test-name-pattern "rank_by" tests/tools.test.ts
 
 ## Configuration
 
-- Secrets only in `.env`, validated all at once by `lib/env.ts` (`getEnv()` is lazy — importing never throws): `ANTHROPIC_API_KEY`, `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `PSEUDONYM_SECRET`. Changing `PSEUDONYM_SECRET` changes every alias (old threads stop revealing e-mails).
+- Secrets only in `.env`, validated all at once by `lib/env.ts` (`getEnv()` is lazy — importing never throws): `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` (LiteLLM proxy, optional), `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `PSEUDONYM_SECRET`. Changing `PSEUDONYM_SECRET` changes every alias (old threads stop revealing e-mails).
 - Everything non-secret is in `config.ts`: model list, agent step/SQL-failure limits, ClickHouse database/timeouts/time zone (BRT), usage window and seat thresholds (`lowUsageHours`, `premiumMinHours`, `premiumMinCostUsd`), seat prices (`null` hides the savings column), query caps, privacy `blockedKeys`, MCP command.
 
 ## Architecture

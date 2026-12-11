@@ -16,6 +16,15 @@ describe("env", () => {
     const env = parseEnv(valid);
     assert.equal(env.CLICKHOUSE_URL, "http://clickhouse.interno:8123");
     assert.equal(env.CLICKHOUSE_USER, "usuario_leitura");
+    assert.equal(env.ANTHROPIC_BASE_URL, undefined);
+  });
+
+  it("accepts the LiteLLM base URL without the trailing slash", () => {
+    const env = parseEnv({
+      ...valid,
+      ANTHROPIC_BASE_URL: "https://litellm.interno/v1/",
+    });
+    assert.equal(env.ANTHROPIC_BASE_URL, "https://litellm.interno/v1");
   });
 
   it("lists every missing variable in a single error", () => {
